@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Manga PDF Colorizer</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .upload-form {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+        }
+        .file-input {
+            border: 2px dashed #ccc;
+            padding: 20px;
+            text-align: center;
+            cursor: pointer;
+            width: 100%;
+            max-width: 400px;
+            border-radius: 4px;
+        }
+        .file-input:hover {
+            border-color: #666;
+        }
+        .submit-btn {
+            background-color: #4CAF50;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        .submit-btn:hover {
+            background-color: #45a049;
+        }
+        .processing {
+            display: none;
+            text-align: center;
+            margin-top: 20px;
+        }
+        .progress-container {
+            margin: 20px 0;
+        }
+        .progress {
+            width: 100%;
+            max-width: 400px;
+            height: 20px;
+            background-color: #f0f0f0;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px auto;
+        }
+        .progress-bar {
+            width: 0%;
+            height: 100%;
+            background-color: #4CAF50;
+            transition: width 0.3s ease;
+        }
+        .preview-container {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            justify-content: center;
+            margin-top: 20px;
+        }
+        .preview-image {
+            max-width: 300px;
+            max-height: 300px;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .status {
+            margin-top: 10px;
+            font-weight: bold;
+        }
+        #error {
+            color: #ff0000;
+            display: none;
+            margin-top: 20px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Manga PDF Colorizer</h1>
+        <form class="upload-form" id="upload-form">
+            <div class="file-input">
+                <input type="file" name="file" accept=".pdf" required>
+                <p>Drop your manga PDF here or click to select</p>
+            </div>
+            <button type="submit" class="submit-btn">Colorize PDF</button>
+        </form>
+        <div class="processing" id="processing">
+            <div class="progress-container">
+                <p class="status" id="status">Processing your manga...</p>
+                <div class="progress">
+                    <div class="progress-bar" id="progress"></div>
+                </div>
+                <p id="page-status">Page 0 of 0</p>
+            </div>
+            <div class="preview-container" id="preview-container">
+            </div>
+        </div>
+        <div id="error"></div>
+    </div>
+    <script>
+        document.getElementById('upload-form').onsubmit = async function(e) {
+            e.preventDefault();
+            
+            const formData = new FormData(this);
+            const processing = document.getElementById('processing');
+            const progressBar = document.getElementById('progress');
+            const pageStatus = document.getElementById('page-status');
+            const previewContainer = document.getElementById('preview-container');
+            const status = document.getElementById('status');
+            const error = document.getElementById('error');
+            
+            // Reset UI
+            processing.style.display = 'block';
+            error.style.display = 'none';
+            progressBar.style.width = '0%';
+            previewContainer.innerHTML = '';
+            
+            try {
+                // First upload the file
+                const response = await fetch('/process', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Upload failed');
+                }
+                
+                const result = await response.json();
+                
+                // Now connect to SSE to get progress updates
+                const eventSource = new EventSource('/stream/' + result.job_id);
+                
+                // Handle progress updates
+                eventSource.onmessage = function(e) {
+                    const data = JSON.parse(e.data);
+                    
+                    if (data.status === 'error') {
+                        error.textContent = 'Error: ' + data.message;
+                        error.style.display = 'block';
+                        processing.style.display = 'none';
+                        eventSource.close();
+                        return;
+                    }
+                    
+                    if (data.status === 'complete') {
+                        status.textContent = 'Processing complete! Downloading...';
+                        window.location.href = '/download/' + result.job_id;
+                        eventSource.close();
+                        return;
+                    }
+                    
+                    // Update progress
+                    progressBar.style.width = data.progress + '%';
+                    pageStatus.textContent = `Page ${data.current_page} of ${data.total_pages}`;
+                    
+                    // Add preview image
+                    if (data.preview) {
+                        const img = document.createElement('img');
+                        img.src = 'data:image/png;base64,' + data.preview;
+                        img.className = 'preview-image';
+                        previewContainer.appendChild(img);
+                    }
+                };
+                
+                // Handle errors
+                eventSource.onerror = function() {
+                    error.textContent = 'Connection lost. Please try again.';
+                    error.style.display = 'block';
+                    processing.style.display = 'none';
+                    eventSource.close();
+                };
+            } catch (err) {
+                error.textContent = 'Error: ' + err.message;
+                error.style.display = 'block';
+                processing.style.display = 'none';
+            }
+        };
+    </script>
+</body>
+</html>
